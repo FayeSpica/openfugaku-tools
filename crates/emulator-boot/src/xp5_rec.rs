@@ -1,4 +1,4 @@
-//! Run an X-Processor 5 camera to REC from the firmware's located REC state.
+//! Run a camera to REC from the firmware's located REC state.
 //!
 //! The firmware enters REC before it draws the shooting screen, and live view
 //! keeps redrawing it, so a frame sequence never settles. The camera is at REC

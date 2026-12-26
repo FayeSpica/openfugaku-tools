@@ -401,9 +401,7 @@ pub struct Plan {
     pub path: StartupPath,
     /// Whether the start reads the boot ROM.
     pub boot_rom: BootRomUse,
-    /// Why the open cannot observe REC, when the firmware declares no REC
-    /// readiness facts. Such a camera is built and returned before its first
-    /// instruction.
+    /// Why this start returns a camera before its first instruction.
     pub rec_unobserved: Option<String>,
 }
 
@@ -461,8 +459,7 @@ pub struct Opened {
     pub cached: bool,
     /// The controls the start holds from power-on.
     pub holds: BootHolds,
-    /// Why the camera was returned before its first instruction although the
-    /// request asked for REC: the firmware declares no REC readiness facts.
+    /// Why this start returned a camera before its first instruction.
     pub rec_unobserved: Option<String>,
     /// Whether the holds are applied and not yet released.
     holds_applied: bool,
@@ -792,6 +789,19 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
         })?;
         settings.requested.extend(request.settings.clone());
     }
+    if path == StartupPath::Application
+        && let Some(preset) = resolved.configuration.preset.as_mut()
+    {
+        // An external loader plan supplies its own media. For a catalog
+        // start, keep the REC decision and the actual profile in sync.
+        if request.application_plan.is_some() {
+            preset.settings = None;
+        } else if !request.settings.is_empty()
+            && let Some(settings) = preset.settings.as_mut()
+        {
+            settings.requested.clone_from(&request.settings);
+        }
+    }
     if request.clock_seconds_2000.is_some() && path != StartupPath::Exr2 {
         return Err(refuse(format!(
             "the {processor} camera clock is not modeled yet"
@@ -830,12 +840,28 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
             "an internal-flash image is modeled for EXR II only, not {processor}"
         )));
     }
-    let rec_unobserved = observation(&resolved, path).is_none().then(|| {
-        format!(
+    // An application can expose a shooting milestone even if the user
+    // must finish first-time setup before the camera can reach it.
+    let rec_unobserved = if observation(&resolved, path).is_none() {
+        Some(format!(
             "firmware {firmware} declares no REC readiness facts, so the open cannot observe \
              REC; the camera is built and returned before its first instruction"
-        )
-    });
+        ))
+    } else if path == StartupPath::Application
+        && resolved
+            .configuration
+            .preset
+            .as_ref()
+            .and_then(|preset| preset.settings.as_ref())
+            .and_then(|settings| settings.requested.get("setup"))
+            .is_none_or(|setup| setup != "done")
+    {
+        Some(format!(
+            "firmware {firmware} needs a configured profile to run automatically to REC"
+        ))
+    } else {
+        None
+    };
     Ok(Plan {
         firmware,
         resolved,
@@ -917,7 +943,7 @@ fn check_cards(
 
 /// Open a camera and run it to REC or its first-start setup. A request with
 /// `run_to_rec` false builds it and applies its boot holds instead, as does a
-/// firmware that declares no REC readiness facts.
+/// start without REC facts or an application waiting for first-time setup.
 pub fn open(library: &Library, state: &StateDir, request: Request) -> Result<Opened, OpenError> {
     let plan = plan(library, &request)?;
     let first = request.cards.first();
@@ -987,7 +1013,7 @@ fn boot_combination(
 /// Select the same REC evidence for plans, cold boots, checkpoints and live runs.
 enum Observation<'a> {
     Exr2,
-    Xp5(&'a RecReadiness),
+    Located(&'a RecReadiness, u64),
 }
 
 fn observation(resolved: &ResolvedConfiguration, path: StartupPath) -> Option<Observation<'_>> {
@@ -1000,12 +1026,14 @@ fn observation(resolved: &ResolvedConfiguration, path: StartupPath) -> Option<Ob
             .observation
             .as_ref()
             .map(|_| Observation::Exr2),
-        StartupPath::Xp5 => resolved
-            .reference
-            .rec_readiness
-            .as_ref()
-            .map(Observation::Xp5),
-        StartupPath::Application => None,
+        StartupPath::Xp5 => Some(Observation::Located(
+            resolved.reference.rec_readiness.as_ref()?,
+            XP5_INSTRUCTION_LIMIT,
+        )),
+        StartupPath::Application => Some(Observation::Located(
+            resolved.reference.rec_readiness.as_ref()?,
+            INSTRUCTION_LIMIT,
+        )),
     }
 }
 
@@ -1025,7 +1053,7 @@ pub fn status(
 ) -> Result<boot::RecReport, String> {
     match observer(resolved)? {
         Observation::Exr2 => boot::status(session),
-        Observation::Xp5(readiness) => boot::xp5_rec::status(session, readiness),
+        Observation::Located(readiness, _) => boot::xp5_rec::status(session, readiness),
     }
 }
 
@@ -1050,12 +1078,12 @@ impl Observation<'_> {
         live_limit: Option<u64>,
     ) -> Result<boot::RecReport, String> {
         match self {
-            Self::Xp5(readiness) => boot::xp5_rec::to_rec(
+            Self::Located(readiness, limit) => boot::xp5_rec::to_rec(
                 session,
                 readiness,
                 quantum,
                 ticks_per_second,
-                live_limit.unwrap_or(XP5_INSTRUCTION_LIMIT),
+                live_limit.unwrap_or(limit),
             ),
             Self::Exr2 => match live_limit {
                 None => boot::to_rec(session, INSTRUCTION_LIMIT),

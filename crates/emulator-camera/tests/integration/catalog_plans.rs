@@ -64,7 +64,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("xm1-150", Rec(Exr2)),
     ("xm5-130", Started(Xp5)),
     ("xpro1-382", Gap(NO_START)),
-    ("xpro2-511", Gap(PLAN)),
+    ("xpro2-511", Rec(Application)),
     ("xpro3-200", Gap(PLAN)),
     ("xq1-121", Started(Exr2)),
     ("xq2-101", Started(Exr2)),
@@ -160,6 +160,68 @@ fn a_body_opens_its_newest_firmware_and_names_refusals() {
     assert!(refusal("x70", FirmwareChoice::Empty).contains("cannot start from an empty flash"));
     assert!(refusal("xa3", FirmwareChoice::Newest).contains("cannot be opened as a camera"));
     assert!(refusal("no-such-body", FirmwareChoice::Newest).contains("not in the catalog"));
+}
+
+#[test]
+fn xpro2_catalog_start_and_external_plan_keep_separate_profiles() {
+    let library = Library::without_directory().unwrap();
+    let mut request = Request::new("xpro2", FirmwareChoice::Newest);
+    for overlays in [vec![], vec!["xpro2-511-rec".to_owned()]] {
+        request.overlays = overlays;
+        let planned = plan(&library, &request).unwrap();
+        assert_eq!(planned.firmware, "xpro2-511");
+        assert_eq!(planned.path, Application);
+        assert!(planned.rec_unobserved.is_none());
+        let preset = planned.resolved.configuration.preset.unwrap();
+        assert_eq!(preset.settings.unwrap().requested["setup"], "done");
+    }
+    request.settings.insert("language".into(), "en".into());
+    let setup = plan(&library, &request).unwrap();
+    assert!(setup.rec_unobserved.is_some());
+    assert_eq!(
+        setup
+            .resolved
+            .configuration
+            .preset
+            .unwrap()
+            .settings
+            .unwrap()
+            .requested,
+        request.settings
+    );
+    request.settings.clear();
+    request.application_plan = Some("user/plan.json".into());
+    let external = plan(&library, &request).unwrap();
+    assert!(external.rec_unobserved.is_some());
+    assert!(
+        external
+            .resolved
+            .configuration
+            .preset
+            .unwrap()
+            .settings
+            .is_none()
+    );
+}
+
+#[test]
+fn stock_xpro2_opens_to_a_drawn_shooting_screen_with_live_controls() {
+    use fujimod_emulator_camera::{Stage, open, status};
+
+    let library = Library::from_env().expect("firmware library");
+    if library.source_record_path("xpro2-511").is_none() {
+        eprintln!("skipped: firmware library has no X-Pro2 5.11 update");
+        return;
+    }
+    let request = Request::new("xpro2", FirmwareChoice::Named("5.11".into()));
+    let opened = open(&library, &super::support::state(), request).expect("stock X-Pro2");
+    assert_eq!(opened.stage, Stage::Rec);
+    let report = status(opened.session(), &opened.resolved).unwrap();
+    assert_eq!(report.status, "rec");
+    assert!(report.scanout_instance.is_some());
+    assert!(!report.pending);
+    assert!(!opened.holds_applied());
+    assert!(opened.session().controls.is_some());
 }
 
 #[test]

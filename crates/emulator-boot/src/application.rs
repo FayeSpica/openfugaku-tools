@@ -811,6 +811,33 @@ fn install_profile_header(
     images: &mut [(u64, Vec<u8>)],
     header: &[u8],
 ) -> Result<Vec<(u8, u16)>, String> {
+    let profile = resolved
+        .reference
+        .settings
+        .as_ref()
+        .and_then(|layout| layout.profile.as_ref());
+    let mut place_in_handoff = |offset: u64| -> Result<(), String> {
+        let address = resolved
+            .reference
+            .application_startup
+            .as_ref()
+            .ok_or("camera settings need a catalog startup record")?
+            .loader_handoff
+            .address;
+        let (_, handoff) = images
+            .iter_mut()
+            .find(|(base, _)| *base == address)
+            .ok_or("camera settings need the loader handoff image")?;
+        let offset = usize::try_from(offset).map_err(|_| "profile header offset is too large")?;
+        let end = offset
+            .checked_add(header.len())
+            .ok_or("profile header extent overflow")?;
+        handoff
+            .get_mut(offset..end)
+            .ok_or("profile header is outside the loader handoff")?
+            .copy_from_slice(header);
+        Ok(())
+    };
     match plan {
         Plan::Xpp {
             sub_cpu_registers, ..
@@ -823,40 +850,19 @@ fn install_profile_header(
             if header.len() != 16 || first > 128 - 16 {
                 return Err("profile header does not fit the sub-CPU register file".into());
             }
+            if let Some(offset) = profile.and_then(|profile| profile.loader_offset) {
+                place_in_handoff(offset)?;
+            }
             sub_cpu_registers.extend((first as u8..).zip(header.iter().copied()));
             Ok(Vec::new())
         }
         Plan::Xp4 { .. } => {
-            let profile = resolved
-                .reference
-                .settings
-                .as_ref()
-                .and_then(|layout| layout.profile.as_ref())
-                .ok_or("firmware has no user profile")?;
-            let address = resolved
-                .reference
-                .application_startup
-                .as_ref()
-                .ok_or("camera settings need a catalog startup record")?
-                .loader_handoff
-                .address;
-            let (_, handoff) = images
-                .iter_mut()
-                .find(|(base, _)| *base == address)
-                .ok_or("camera settings need the loader handoff image")?;
-            let offset = usize::try_from(
+            let profile = profile.ok_or("firmware has no user profile")?;
+            place_in_handoff(
                 profile
                     .loader_offset
                     .ok_or("profile has no loader offset")?,
-            )
-            .map_err(|_| "profile header offset is too large")?;
-            let end = offset
-                .checked_add(header.len())
-                .ok_or("profile header extent overflow")?;
-            handoff
-                .get_mut(offset..end)
-                .ok_or("profile header is outside the loader handoff")?
-                .copy_from_slice(header);
+            )?;
             let Some(first) = profile.power_register else {
                 return Ok(Vec::new());
             };
@@ -934,6 +940,19 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
         flash = Some(nor);
     }
     let mut card_profile_header: Option<Vec<u8>> = startup.profile_header.map(|h| h.to_vec());
+    // A catalog start uses the same power-on settings through the native
+    // CLI, the shared camera API and the browser. An explicit plan owns its
+    // flash layout and never inherits a catalog profile.
+    let requested = if startup.plan.is_none() && startup.camera_settings.is_empty() {
+        resolved
+            .configuration
+            .preset
+            .as_ref()
+            .and_then(|preset| preset.settings.as_ref())
+            .map_or(&startup.camera_settings, |settings| &settings.requested)
+    } else {
+        &startup.camera_settings
+    };
     let camera_settings = if preserved_nor {
         let handoff_header = if resolved
             .reference
@@ -959,18 +978,15 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 install_profile_header(resolved, &mut document.board, &mut images, header)?;
         }
         Value::Null
-    } else if startup.camera_settings.is_empty() {
+    } else if requested.is_empty() {
         Value::Null
     } else {
         let nor = flash
             .as_mut()
             .ok_or("camera settings need the plan's flash")?;
         if startup.plan.is_none() {
-            let (placed, header) = crate::journal_settings::place_catalog_profile(
-                resolved,
-                nor,
-                &startup.camera_settings,
-            )?;
+            let (placed, header) =
+                crate::journal_settings::place_catalog_profile(resolved, nor, requested)?;
             if card_profile_header.is_none() {
                 card_profile_header = Some(header.to_vec());
             }
@@ -978,7 +994,7 @@ pub fn open(resolved: &ResolvedConfiguration, startup: Startup) -> Result<Starte
                 install_profile_header(resolved, &mut document.board, &mut images, &header)?;
             placed
         } else if matches!(document.board, Plan::Xp4 { .. }) {
-            crate::journal_settings::place(resolved, nor, &startup.camera_settings)?
+            crate::journal_settings::place(resolved, nor, requested)?
         } else {
             return Err("X-Processor Pro settings need catalog application startup".into());
         }
@@ -1942,16 +1958,27 @@ mod tests {
 
     #[test]
     fn sub_cpu_serves_the_complete_application_profile_header() {
-        for id in ["xt2-441", "xt20-211"] {
+        for id in ["xt2-441", "xt20-211", "xpro2-511"] {
             let resolved = ResolvedConfiguration::bundled(id).unwrap();
+            let startup = resolved.reference.application_startup.as_ref().unwrap();
+            let mut images = [(startup.loader_handoff.address, startup.handoff_block())];
             let mut plan = Plan::Xpp {
                 registers: Vec::new(),
                 sub_cpu_registers: Vec::new(),
                 assets: BTreeMap::new(),
             };
             let header: Vec<u8> = (0..16).collect();
-            let words = install_profile_header(&resolved, &mut plan, &mut [], &header).unwrap();
+            let words = install_profile_header(&resolved, &mut plan, &mut images, &header).unwrap();
             assert!(words.is_empty());
+            if id == "xpro2-511" {
+                assert_eq!(images[0].1[0x148..0x158], header);
+                images[0].1.truncate(0x157);
+                assert!(
+                    install_profile_header(&resolved, &mut plan, &mut images, &header).is_err()
+                );
+            } else {
+                assert_eq!(images[0].1, startup.handoff_block());
+            }
             let Plan::Xpp {
                 sub_cpu_registers, ..
             } = plan
@@ -2115,7 +2142,14 @@ mod tests {
     fn application_camera_panels_locate_loaded_calibration() {
         let catalog = ReferenceCatalog::bundled().unwrap();
         for id in [
-            "xt2-441", "xt20-211", "xt3-511", "xt4-212", "xt30-201", "xs10-311", "xe4-201",
+            "xt2-441",
+            "xt20-211",
+            "xpro2-511",
+            "xt3-511",
+            "xt4-212",
+            "xt30-201",
+            "xs10-311",
+            "xe4-201",
         ] {
             let selection = catalog.resolve_firmware(id).unwrap();
             let panel = fujimod_catalog_wiring::locate(&selection).unwrap();
@@ -2156,6 +2190,8 @@ mod tests {
         for (id, key, pin) in [
             ("xh1-215", "S1", 0),
             ("xh1-215", "S2", 1),
+            ("xpro2-511", "S1", 0),
+            ("xpro2-511", "S2", 1),
             ("xt20-211", "S1", 0),
         ] {
             let wire = KeyWire::resolve(&selection(id), key);
