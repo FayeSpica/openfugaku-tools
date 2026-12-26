@@ -5,25 +5,15 @@
   "soc_id": "xpp",
   "hardware": {
     "board": {
-      "block_overrides": [
-        {
-          "block_id": "capture0",
-          "device": {
-            "model": "input_capture",
-            "channels": 5,
-            "basis": "X-Pro2 5.11 0xb2a340 polls channel status at +0xc with 0x20-byte channel spacing. 0xb2a3a4 acknowledges status bits 0 and 16 at the same word. 0xb2a2c0 reads and rewrites individual bits of the bank control at +0xa0. This application profile declares the disabled bank with reset-zero status. Active transfers, input timing and capture samples remain unqualified."
-          }
-        }
-      ],
       "dram_basis": "The application profile uses the firmware's address space. Installed DRAM capacity is unknown."
     },
     "reset_inputs": {
       "adc_input": {
-        "basis": "Declared model inputs from the X-Pro2 research profiles in FujiMod PR #429. These values are not measurements of this camera's ADC channels.",
+        "basis": "Declared model inputs from the X-Pro2 research profiles in FujiMod PR #429, with the battery input from PR #1016. The stock firmware treats channel 2 below 591 as critical and at or above 807 as absent. The model uses 699 inside the healthy range. These values are synthetic.",
         "samples": [
           176,
           600,
-          1014,
+          699,
           1022,
           842,
           599,
@@ -34,6 +24,14 @@
           372,
           600
         ]
+      },
+      "capture": {
+        "base": 4294111232,
+        "channel": 2,
+        "irq": 90,
+        "completion_ticks": 145,
+        "timing": "The X-Pro2 5.11 experiment in FujiMod PR #1016 first sustained repeated transfers at 145 guest ticks. Physical latency is unmeasured.",
+        "basis": "X-Pro2 5.11 startup worker 0xbcadac sends pairs of words through the PL330 to channel 2 at 0xfff2f044. The driver at 0xb2a340 reads status at 0xfff2f04c and 0xb2a3a4 acknowledges bits 0 and 16. The capture0 status output drives interrupt 90. FujiMod PR #1016 observed the callback at 0xbcabbc and repeated submissions with this endpoint."
       },
       "flash_aperture": {
         "basis": "The stock X-Pro2 update supplies the inverted NOR contents at DAT offset 0x25c. The application profile starts with the update contents and no captured settings or calibration.",
@@ -114,6 +112,16 @@
           "host_base": 4294520832
         }
       ],
+      "live_view_image": {
+        "basis": "Declared dark input for the 960 by 640 X-Pro2 5.11 REC display. The XPP live-view output unit writes packed 4:2:2 frames to the buffers selected by the firmware. Use the X-T20 lens-cap levels (Y 0, neutral Cb and Cr 128) until an X-Pro2 sensor scene is available.",
+        "unit": 4294270976,
+        "lines": 640,
+        "ycbcr": [
+          0,
+          128,
+          128
+        ]
+      },
       "dram_refresh": {
         "basis": "Declared level from the X-Pro2 research profiles in FujiMod PR #429. Physical refresh timing and training behavior are unmeasured.",
         "level": 2
@@ -121,7 +129,7 @@
       "kernel_unit": "kernel",
       "loader_handoff": {
         "address": 109608,
-        "basis": "Synthetic kernel-entry input for X-Pro2 5.11. Stage 2 passes 0x1ac28 at 0x178; kernel 0x58b54 copies 0x5c0 bytes to 0x7f3dc. Stage 2 writes the power-on cause at +0x140 and stores ten converted ADC samples beginning at +0x188 through the call at 0x7a4. The power-on value and ADC codes use the declared X-Pro2 model from FujiMod PR #429. Unspecified fields are zero model input. This start bypasses the boot ROM and stage 2.",
+        "basis": "Synthetic kernel-entry input for X-Pro2 5.11. Stage 2 passes 0x1ac28 at 0x178 and kernel 0x58b54 copies 0x5c0 bytes to 0x7f3dc. Stage 2 writes the power-on cause at +0x140 and stores ten converted ADC samples beginning at +0x188 through the call at 0x7a4. The ADC words mirror the declared inputs, including the battery code from FujiMod PR #1016. Unspecified fields are zero model input. This start bypasses the boot ROM and stage 2.",
         "fill": 0,
         "size": 1472,
         "words": [
@@ -143,7 +151,7 @@
           {
             "name": "adc2",
             "offset": 400,
-            "value": 1014
+            "value": 699
           },
           {
             "name": "adc3",
@@ -184,7 +192,7 @@
         "section_table": true
       },
       "sub_cpu": {
-        "basis": "The X-Pro2 research profiles in FujiMod PR #429 model the sub-CPU on serial port 2 and supply normal power-on code 0x10. Other registers use the model's default values.",
+        "basis": "The X-Pro2 research profiles in FujiMod PR #429 model the sub-CPU on serial port 2 and supply normal power-on code 0x10. X-Pro2 5.11 loader 0x147c reads registers 0x50 through 0x5f into the 16-byte profile header at 0x1ad70 (handoff +0x148). On first use, 0xb9a97c copies it from 0x7f524. Subsequent reads at 0xb9a9a8 use register indices 15 through 30 from 0xe03fe4 and table 0xd7fc58.",
         "port": 4294090752,
         "registers": [
           {
@@ -192,7 +200,15 @@
             "register": 96,
             "value": 16
           }
-        ]
+        ],
+        "profile_header": 80,
+        "clock": {
+          "basis": "X-Pro2 5.11 reads the sub-CPU calendar at 0xb2de4c and sets it at 0xb2deb4. Registers 0x41 through 0x44 count seconds since 2000, with 0x45 holding the counter during writes. Use the fixed test date from the X-Pro2 profile in FujiMod PR #1016 at the application run's guest clock rate.",
+          "first": 65,
+          "hold": 69,
+          "seconds": 846555480,
+          "ticks_per_second": 54000000
+        }
       },
       "usb_cable": {
         "basis": "X-Pro2 5.11 VBUS check at 0x013fe1b8 passes 0x1000e to the GPIO reader at 0x00b0c294. The reader selects bank 1, bit 14, and the USB task at 0x01404964 treats 1 as connected. The initial GPIO level is low. The declared high-speed link uses the X-Pro2 research profile's USB controller speed 0.",
@@ -212,6 +228,42 @@
       "id": "sd_card_2",
       "label": "2",
       "basis": "X-Pro2 specifications: two SD card slots, slot 1 UHS-II and slot 2 UHS-I."
+    }
+  ],
+  "connections": [
+    {
+      "id": "controls-adc-3",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "adc",
+          "channel": 3
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-0",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 0,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-gpio-0-1",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 1,
+          "active_level": false
+        }
+      ]
     }
   ]
 }

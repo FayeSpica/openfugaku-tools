@@ -10,6 +10,12 @@
   "overlays": [],
   "preset": {
     "usb_connected": false,
-    "factory_options": {}
+    "factory_options": {},
+    "settings": {
+      "requested": {
+        "setup": "done",
+        "language": "en"
+      }
+    }
   }
 }

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://fujimod.com/schemas/rec-readiness.generated.schema.json",
+  "schema": 1,
+  "id": "xpro2-511-rec-readiness",
+  "firmware_id": "xpro2-511",
+  "firmware_sha256": "6f9792e53a776ee116732a6df4425b0f5393ad2f53655f573924afe9c61dc54d",
+  "ui_mode": {
+    "address": 17465276,
+    "bytes": 1
+  },
+  "pending_mode": {
+    "address": 17465279,
+    "bytes": 1
+  },
+  "system_mode": {
+    "address": 17465281,
+    "bytes": 1
+  },
+  "menu_active": {
+    "address": 16794044,
+    "bytes": 1
+  },
+  "rec_ui_mode": 3,
+  "rec_system_mode": 1,
+  "settle_milliseconds": 0,
+  "identity_checks": [
+    {
+      "address": 11258264,
+      "size": 156,
+      "sha256": "45e6188cd7663eb524023f0c9dde67819d1923dea947641345bfc3fe5958f92c"
+    },
+    {
+      "address": 11253248,
+      "size": 64,
+      "sha256": "04f0aea171b2b8d491a3ce7ed6aa5cb6426d33007a9828c9202b6ca2da7e02a4"
+    },
+    {
+      "address": 10821720,
+      "size": 32,
+      "sha256": "2e7aa3571d50042160b95fcfd2bf31beef8eaa5136683af62d0a76f41ec2932c"
+    }
+  ]
+}

@@ -86,6 +86,31 @@ and the NOR contents) unless the description names an `application_plan`.
 loader, from an official update. A firmware that declares no REC readiness facts
 is built and returned before its first instruction, saying so; the caller runs it.
 
+## X-Pro2 5.11
+
+Open the stock camera with the original 5.11 update. This uses the catalog's
+application start and needs neither a boot ROM nor a separate loader plan.
+
+```sh
+fujimod-emulator open --camera '{"body":"xpro2","firmware_files":{"update":"FWUP0008.DAT"}}' --gui
+```
+
+The run starts with initial setup completed and English selected. The camera
+API waits for the firmware's shooting mode, a closed menu and a drawn display.
+The live-view unit supplies a dark frame under the firmware's graphics. The
+selector, MENU/OK, DISP/BACK and both shutter contacts use the control panel.
+An external `application_plan` keeps its own media and starts before the first
+instruction. These runs model the application after the loader hands over
+control. They leave physical SD startup and recovery unverified.
+
+To check the startup, REC and control records against the original update,
+run both commands from the repository root. Omit `--check` to regenerate.
+
+```sh
+node scripts/emulator/xpro2-startup.ts FWUP0008.DAT --check
+node scripts/emulator/xpro2-controls.ts FWUP0008.DAT --check
+```
+
 ## What a run configuration still holds
 
 A run configuration holds no hardware and no start entry. What it still holds,

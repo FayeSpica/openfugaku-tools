@@ -652,7 +652,14 @@ mod tests {
     #[test]
     fn application_starts_reach_the_bundled_firmware_identity_check_without_a_rom() {
         for id in [
-            "xt2-441", "xt20-211", "xt3-511", "xt4-212", "xt30-201", "xs10-311", "xe4-201",
+            "xpro2-511",
+            "xt2-441",
+            "xt20-211",
+            "xt3-511",
+            "xt4-212",
+            "xt30-201",
+            "xs10-311",
+            "xe4-201",
         ] {
             let result = application_request(
                 json!({"application":{"configurationId":id}}),
