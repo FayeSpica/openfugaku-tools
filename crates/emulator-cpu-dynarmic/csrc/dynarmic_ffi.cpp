@@ -690,7 +690,13 @@ extern "C" void fujimod_dynarmic_exclusive(std::uint64_t ctx, std::uint64_t word
 constexpr uint32_t exit_before_instruction = 0x01000000;
 constexpr uint32_t exit_recheck_irq = 0x01000001;
 constexpr uint32_t max_thumb_block_instructions = 24;
+#if defined(__aarch64__) || defined(_M_ARM64)
+// Arm64 uses TBNZ to branch from each store to a fallback emitted after
+// the block. Leave room within its 32 KiB reach even for unrolled stores.
+constexpr uint32_t max_arm_block_instructions = 128;
+#else
 constexpr uint32_t max_arm_block_instructions = 512;
+#endif
 std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
     using Dynarmic::IR::A32CountedShift;
     constexpr uint32_t bytes = A32CountedShift::instruction_count * 4;

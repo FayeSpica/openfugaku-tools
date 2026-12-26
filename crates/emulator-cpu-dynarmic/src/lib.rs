@@ -8414,6 +8414,41 @@ mod tests {
     }
 
     #[test]
+    fn long_arm_store_block_respects_the_budget_and_resumes() {
+        let cpu = Core::new(Model::CortexA7).unwrap();
+        cpu.map_zeroed(0x1000, 0x2000, 7).unwrap();
+        // The fallback for a store is emitted after the block. An unrolled
+        // run of STR r1, [r0], #4 can exceed the Arm64 tag branch's reach.
+        cpu.write_memory(0x1000, &0xe480_1004u32.to_le_bytes().repeat(512))
+            .unwrap();
+        cpu.write_memory(0x1800, &0xeaff_fffeu32.to_le_bytes())
+            .unwrap(); // b .
+        cpu.write_register(arm::CORE[0], &0x2000u32.to_le_bytes())
+            .unwrap();
+        cpu.write_register(arm::CORE[1], &0x5a5a_5a5au32.to_le_bytes())
+            .unwrap();
+        cpu.set_loop_window(true).unwrap();
+        let mut done = 0;
+        for budget in [389, 123] {
+            cpu.run(Run {
+                begin: 0x1000 + done as u64 * 4,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(budget),
+            })
+            .unwrap();
+            done += budget;
+            assert_eq!(cpu.instruction_progress(), Some(budget as u64));
+            assert_eq!(cpu.reg(15), 0x1000 + done as u32 * 4);
+            assert_eq!(cpu.reg(0), 0x2000 + done as u32 * 4);
+            let mut bytes = [0; 512 * 4 + 4];
+            cpu.read_memory(0x2000, &mut bytes).unwrap();
+            assert!(bytes[..done * 4].iter().all(|&b| b == 0x5a));
+            assert!(bytes[done * 4..].iter().all(|&b| b == 0));
+        }
+    }
+
+    #[test]
     fn native_word_fill_matches_single_step_across_ram_pages() {
         let cpu = Core::new(Model::CortexA7).unwrap();
         cpu.map_zeroed(0x1000, 0x3000, 7).unwrap();
